@@ -1,109 +1,156 @@
 import 'package:flutter/material.dart';
+import 'main.dart';
 
-class CartItem {
-  CartItem({required this.productId, required this.name, required this.price, this.quantity = 1});
-  final String productId;
-  final String name;
-  final num price;
-  int quantity;
-  num get total => price * quantity;
+/// السلة لمتجر واحد، محفوظة بالذاكرة طالما التطبيق مفتوح
+class Cart {
+  static String? storeId;
+  static String? ref;
+  static final items = <String, Map<String, dynamic>>{};
+
+  static void add(Map<String, dynamic> p) {
+    if (storeId != p['store_id']) items.clear();
+    storeId = p['store_id'];
+    ref = null;
+    final line = items.putIfAbsent(p['id'], () => {...p, 'qty': 0});
+    if (line['qty'] < 99) line['qty']++;
+  }
+
+  static void remove(String id) {
+    ref = null;
+    if (--items[id]!['qty'] < 1) items.remove(id);
+  }
+
+  static num get total => items.values
+      .fold<num>(0, (s, p) => s + (p['price'] as num) * (p['qty'] as int));
 }
 
-class CartStore extends ChangeNotifier {
-  CartStore._();
-  static final CartStore instance = CartStore._();
-  final Map<String, CartItem> _items = {};
-  List<CartItem> get items => List.unmodifiable(_items.values);
-  int get itemCount => _items.values.fold(0, (sum, item) => sum + item.quantity);
-  num get total => _items.values.fold<num>(0, (sum, item) => sum + item.total);
-
-  void add({required String productId, required String name, required num price}) {
-    final existing = _items[productId];
-    if (existing == null) {
-      _items[productId] = CartItem(productId: productId, name: name, price: price);
-    } else {
-      existing.quantity++;
-    }
-    notifyListeners();
-  }
-
-  void increase(String id) {
-    final item = _items[id];
-    if (item == null) return;
-    item.quantity++;
-    notifyListeners();
-  }
-
-  void decrease(String id) {
-    final item = _items[id];
-    if (item == null) return;
-    if (item.quantity <= 1) {
-      _items.remove(id);
-    } else {
-      item.quantity--;
-    }
-    notifyListeners();
-  }
-
-  void remove(String id) { _items.remove(id); notifyListeners(); }
-  void clear() { _items.clear(); notifyListeners(); }
-}
-
-class CartPage extends StatelessWidget {
+class CartPage extends StatefulWidget {
   const CartPage({super.key});
-  static const _royal = Color(0xFF4527C9);
+  @override
+  State<CartPage> createState() => _CartPageState();
+}
+
+class _CartPageState extends State<CartPage> {
+  final phone = TextEditingController();
+  final address = TextEditingController();
+  final notes = TextEditingController();
+  bool busy = false;
+
+  void say(String t) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t)));
+
+  Future<void> send() async {
+    if (phone.text.trim().length < 7 || address.text.trim().length < 3) {
+      say('اكتب رقم الهاتف والعنوان');
+      return;
+    }
+    setState(() => busy = true);
+    // نفس المرجع عند إعادة المحاولة حتى لا يتكرر الطلب
+    Cart.ref ??= '${DateTime.now().microsecondsSinceEpoch}';
+    try {
+      await db.rpc('place_order', params: {
+        'p_store': Cart.storeId,
+        'p_ref': Cart.ref,
+        'p_phone': phone.text,
+        'p_address': address.text,
+        'p_notes': notes.text,
+        'p_items': [
+          for (final p in Cart.items.values)
+            {'product_id': p['id'], 'quantity': p['qty']}
+        ],
+      });
+      Cart.items.clear();
+      Cart.ref = null;
+      if (mounted) say('تم إرسال الطلب');
+    } catch (_) {
+      if (mounted) say('لم يتم إرسال الطلب، حاول مرة أخرى');
+    }
+    if (mounted) setState(() => busy = false);
+  }
+
+  Widget field(TextEditingController c, String label) => TextField(
+      controller: c, decoration: InputDecoration(labelText: label));
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('سلة المشتريات')),
-    body: AnimatedBuilder(
-      animation: CartStore.instance,
-      builder: (context, _) {
-        final cart = CartStore.instance;
-        if (cart.items.isEmpty) {
-          return const Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Icon(Icons.shopping_cart_outlined, size: 68, color: Colors.grey),
-            SizedBox(height: 12),
-            Text('سلتك فارغة', style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
-            SizedBox(height: 6),
-            Text('أضف المنتجات التي تريدها من المتاجر'),
-          ]));
-        }
-        return Column(children: [
-          Expanded(child: ListView.separated(
-            padding: const EdgeInsets.all(12),
-            itemCount: cart.items.length,
-            separatorBuilder: (_, __) => const SizedBox(height: 8),
-            itemBuilder: (context, index) {
-              final item = cart.items[index];
-              return Card(child: Padding(padding: const EdgeInsets.all(12), child: Row(children: [
-                const CircleAvatar(backgroundColor: Color(0xFFF0EDFF), child: Icon(Icons.shopping_bag_outlined, color: _royal)),
-                const SizedBox(width: 10),
-                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(item.name, style: const TextStyle(fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 4),
-                  Text('${item.price} ₪ للقطعة'),
-                  Text('المجموع: ${item.total} ₪', style: const TextStyle(color: _royal, fontWeight: FontWeight.bold)),
-                ])),
-                IconButton(tooltip: 'تقليل الكمية', onPressed: () => cart.decrease(item.productId), icon: const Icon(Icons.remove_circle_outline)),
-                Text('${item.quantity}', style: const TextStyle(fontWeight: FontWeight.bold)),
-                IconButton(tooltip: 'زيادة الكمية', onPressed: () => cart.increase(item.productId), icon: const Icon(Icons.add_circle_outline, color: _royal)),
-                IconButton(tooltip: 'حذف المنتج', onPressed: () => cart.remove(item.productId), icon: const Icon(Icons.delete_outline, color: Colors.red)),
-              ])));
-            },
-          )),
-          SafeArea(top: false, child: Container(
-            padding: const EdgeInsets.all(16),
-            decoration: const BoxDecoration(color: Colors.white, boxShadow: [
-              BoxShadow(color: Color(0x14000000), blurRadius: 10, offset: Offset(0, -3))
-            ]),
-            child: Row(children: [
-              const Expanded(child: Text('الإجمالي', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold))),
-              Text('${cart.total} ₪', style: const TextStyle(fontSize: 21, color: _royal, fontWeight: FontWeight.bold)),
-            ]),
-          )),
-        ]);
-      },
-    ),
-  );
+        appBar: AppBar(title: const Text('السلة')),
+        body: Cart.items.isEmpty
+            ? const Center(child: Text('السلة فارغة'))
+            : ListView(padding: const EdgeInsets.all(16), children: [
+                for (final p in Cart.items.values)
+                  ListTile(
+                    title: Text(p['name']),
+                    subtitle: Text('${p['qty']} × ${p['price']} ₪'),
+                    trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                      IconButton(
+                          icon: const Icon(Icons.remove),
+                          onPressed: busy
+                              ? null
+                              : () => setState(() => Cart.remove(p['id']))),
+                      IconButton(
+                          icon: const Icon(Icons.add),
+                          onPressed: busy
+                              ? null
+                              : () => setState(() => Cart.add(p))),
+                    ]),
+                  ),
+                Text('مجموع المنتجات: ${Cart.total} ₪ (بدون التوصيل)',
+                    style: const TextStyle(fontWeight: FontWeight.bold)),
+                field(phone, 'رقم الهاتف'),
+                field(address, 'المنطقة والحي وأقرب معلم'),
+                field(notes, 'ملاحظات'),
+                const SizedBox(height: 16),
+                FilledButton(
+                    onPressed: busy ? null : send,
+                    child: const Text('تأكيد الطلب')),
+              ]),
+      );
+}
+
+class OrdersPage extends StatelessWidget {
+  const OrdersPage({super.key});
+  static const labels = {
+    'pending': 'بانتظار القبول',
+    'accepted': 'مقبول',
+    'preparing': 'قيد التجهيز',
+    'delivering': 'في الطريق',
+    'delivered': 'تم التسليم',
+    'cancelled': 'ملغي',
+  };
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(title: const Text('الطلبات')),
+        body: FutureBuilder<List<Map<String, dynamic>>>(
+          future: db
+              .from('orders')
+              .select('*, order_items(*)')
+              .order('created_at', ascending: false),
+          builder: (context, snap) {
+            if (snap.hasError) {
+              return const Center(child: Text('تعذر التحميل'));
+            }
+            if (!snap.hasData) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            if (snap.data!.isEmpty) {
+              return const Center(child: Text('لا توجد طلبات'));
+            }
+            return ListView(children: [
+              for (final o in snap.data!)
+                Card(
+                  child: ExpansionTile(
+                    title: Text('${o['total']} ₪ - ${labels[o['status']]}'),
+                    subtitle: Text('${o['address']} - ${o['phone']}'),
+                    children: [
+                      for (final i in o['order_items'])
+                        ListTile(
+                            title: Text(i['name']),
+                            trailing: Text('× ${i['quantity']}')),
+                    ],
+                  ),
+                ),
+            ]);
+          },
+        ),
+      );
 }
