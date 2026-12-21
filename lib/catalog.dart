@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'main.dart';
+import 'cart.dart';
 
 typedef Row_ = Map<String, dynamic>;
 
@@ -93,6 +94,27 @@ class _CatalogPageState extends State<CatalogPage> {
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: Text(widget.title), actions: [
+          if (widget.level == 2)
+            AnimatedBuilder(
+              animation: CartStore.instance,
+              builder: (context, _) => Stack(
+                alignment: Alignment.center,
+                children: [
+                  IconButton(
+                    tooltip: 'سلة المشتريات',
+                    icon: const Icon(Icons.shopping_cart_outlined),
+                    onPressed: () => Navigator.push(context,
+                        MaterialPageRoute(builder: (_) => const CartPage())),
+                  ),
+                  if (CartStore.instance.itemCount > 0)
+                    Positioned(top: 5, right: 5, child: CircleAvatar(
+                      radius: 9, backgroundColor: gold,
+                      child: Text('${CartStore.instance.itemCount}',
+                        style: const TextStyle(color: Colors.black, fontSize: 10)),
+                    )),
+                ],
+              ),
+            ),
           if (widget.level == 0) ...[
             IconButton(
                 tooltip: 'وسائل الدفع',
@@ -135,8 +157,30 @@ class _CatalogPageState extends State<CatalogPage> {
                         style: const TextStyle(fontWeight: FontWeight.bold)),
                     subtitle: widget.level == 1 ? Text(m['area']) : null,
                     trailing: widget.level == 2
-                        ? Text('${m['price']} ₪',
-                            style: const TextStyle(color: royal, fontSize: 16))
+                        ? Row(mainAxisSize: MainAxisSize.min, children: [
+                            Text('${m['price']} ₪',
+                                style: const TextStyle(color: royal, fontSize: 16)),
+                            IconButton(
+                              tooltip: 'أضف إلى السلة',
+                              icon: const Icon(Icons.add_shopping_cart, color: royal),
+                              onPressed: () {
+                                final rawPrice = m['price'];
+                                final price = rawPrice is num ? rawPrice : num.tryParse('$rawPrice');
+                                if (price == null) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(content: Text('سعر المنتج غير صالح')));
+                                  return;
+                                }
+                                CartStore.instance.add(
+                                  productId: m['id'].toString(),
+                                  name: m['name'].toString(),
+                                  price: price,
+                                );
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text('تمت إضافة ${m['name']} إلى السلة')));
+                              },
+                            ),
+                          ])
                         : const Icon(Icons.chevron_right),
                     onTap: widget.level == 2
                         ? null
